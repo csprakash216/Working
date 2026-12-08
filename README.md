@@ -115,3 +115,42 @@ I hope this helps when working with WebKit code or adding new files. Feel free t
 Best regards,
 <Your name>
 <Team / Company>
+
+
+Document ready: [Linker Map Files and Version Scripts for Shared Objects — Complete Guide](https://claude.ai/artifact/1WqppNsAFND2rRffESFf48). Inline edit pannalaam, comment podalaam. Document-la sonna 5 tools `linker_map_tools.zip`-la irukku.
+
+**Symbol address (PC point) pathi neenga sonnathu, ithu mukkiyam:** linker map file-la ella functions-oda address-um varaathu. Test panni confirm panniten:
+- **Global functions:** address-oda varum.
+- **Static functions:** `-ffunction-sections`-oda build pannina `.text.<name>` section-aa mattum varum. Atha illaama build pannina map-la varave varaathu.
+- **Inlined functions:** symbol-e kidaiyaathu. Debug info-la (`addr2line -i`) mattum than theriyum.
+
+Athanaala ovvoru release build-kkum strip pannurathukku munnaadi moonu vishayam save pannanum:
+1. Linker map file.
+2. Symbol address map (`.sym`): static functions uttpada ella function-um, address + size-oda (kernel `System.map` maathiri).
+3. Unstripped `.so` illa `.debug` file, Build ID-oda.
+
+**Crash PC-a function-aa maathurathu:** ELF address = PC − library load base. Load base `/proc/<pid>/maps`-la file offset 0 irukkura first mapping-oda start address.
+
+Test crash-la ithu correct-aa resolve aachu:
+```
+pc=0x7fcd28bcc129 → elf_address=0x1129 → static_helper at c.c:3, static_helper+0x10
+```
+
+Unga device crash log-la moonu vishayam print aaganum: PC (ARM-na LR-um), backtrace, library-oda maps line (illa load base). Build ID-um print aanaa sariyaana map file-oda match panna easy.
+
+**Document-la irukkurathu:**
+- Linker map generate panra vazhi ovvoru build system-kkum: CMake, GNU Make, Autotools/libtool, Meson, Ninja, GN, Yocto, Buildroot, Bazel, Android NDK, shell script.
+- Edit panna mudiyaatha vendor build-kku compiler wrapper (`cc-with-linker-map`).
+- Linker options table (bfd/gold/lld), map file padikkurathu, size per object.
+- Symbol address map, PC resolution, ARM Thumb bit, return address −1 notes.
+- Tools table: `ld -Map`, `nm`, `readelf`, `objdump`, `addr2line`, `llvm-symbolizer`, `gdb`, Breakpad `dump_syms`, `bloaty`.
+- Version scripts (syntax, generate, use, verify), pitfalls checklist, quick reference.
+
+**Zip-la irukkura 5 tools-um** host-la run panni check panniten (GNU ld, gold, lld, CMake, make):
+- `cc-with-linker-map`: entha build system-laym ovvoru `.so`-kkum linker map.
+- `make_symbol_map.sh`: already build aana `.so`-kkum symbol address map.
+- `pc_to_symbol.sh`: crash PC-a function+offset, file:line-aa maathum. mawk/busybox awk-la odum.
+- `map_size_by_object.py`: map file-la irunthu object-wise size.
+- `generate_version_script.sh`: version script generate pannum.
+
+Ithellam x86-64 host-la mattum test aachu, unga ARM cross toolchain-la innum run pannala. Thumb bit pathi irukkura note-um verify pannala.
