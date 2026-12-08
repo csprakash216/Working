@@ -1,3 +1,40 @@
+Subject: HbbTV EXIT key behaviour on BBC red button application – expected behaviour
+
+Hi <Name>,
+
+Thank you for reporting the behaviour seen on the BBC service when the user presses EXIT while the red button prompt is shown. We have checked our implementation against the HbbTV specification (ETSI TS 102 796 / HbbTV 2.0.x). The attached diagram shows each step of our flow next to the specification text that requires it.
+
+Scenario
+The user is watching a BBC broadcast service. The autostart (red button) application is running and shows the red button prompt. Without pressing the red button, the user presses EXIT. The application is terminated and then started again, so the red button prompt appears again on the same service.
+
+Our implementation and the specification
+
+1. Terminal terminates the application on EXIT
+Clause 5.4: "Pressing the EXIT (or comparable) button terminates the application."
+Table 2 (EXIT button): "Terminates a running broadcast-related application and returns to last selected broadcast service."
+The EXIT key is handled by the terminal and is not passed to the application.
+
+2. AIT is re-parsed because no channel change happened
+Clause 6.2.2.3: if the only running broadcast-related application exits "without the terminal changing channel, the AIT shall be re-parsed".
+
+3. The autostart application is restarted
+Clause 6.2.2.3: "... and any autostart application shall be re-started." "It may be that the restarted application is the same one as the one that just exited."
+The BBC application is still signalled as AUTOSTART in the AIT, so it is started again.
+
+4. Red button prompt is shown again
+Clause 5.3.3.2 (Red Button applications): a red button autostart application starts by showing its red button icon. The restarted BBC application therefore shows the prompt again, the same as when the user first tunes to the service.
+
+Conclusion
+Terminating the application on EXIT and restarting the autostart application on the same service is the behaviour the HbbTV specification requires. We consider this expected behaviour and not a defect.
+
+If there is a market-specific requirement for different behaviour after EXIT (for example in the UK platform specification), please share the requirement reference and we will review it.
+
+Best regards,
+<Your name>
+<Team / Company>
+
+
+
 {
   "localeFilter": {
     "filterType": "language",
