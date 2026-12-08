@@ -33,3 +33,85 @@ Please review the guide and add comments directly in the document if anything is
 Best regards,
 <Your name>
 <Team / Company>
+
+
+Subject: WebKitGTK 2.35.1 – File-wise licence classification of source code
+
+Hi <Name>,
+
+As part of the licence compliance activity for our browser, I have reviewed the WebKitGTK 2.35.1 source code file by file and classified each source file by its licence. The result is in the attached Excel sheet.
+
+How the classification was done
+- Every source file in the WebKitGTK 2.35.1 source tree (.c, .cpp, .h and related files) was taken individually.
+- The licence of each file was identified from the licence header and copyright notice at the top of that file.
+- Each file was then placed in one of three licence categories, described below.
+- Files without a clear licence header are listed separately in the sheet for follow-up.
+
+Licence categories
+
+1. Permissive licences
+   Licence types: BSD (2-clause and 3-clause), MIT, Apache 2.0, zlib, Boost and similar.
+   Obligation: the copyright notice and licence text must be included with the product (for example on the open-source credits page). Source code release is not required, and these files may be used together with proprietary code.
+
+2. Weak copyleft licences
+   Licence types: LGPL 2.0, LGPL 2.1 and later, MPL.
+   Obligation: the source code of these files, including any changes we make to them, must be made available. LGPL code must remain in a separate shared library that the user can replace, and our proprietary code must not be compiled into that library. MPL applies per file: only modified MPL files must be released.
+
+3. Strong copyleft licences
+   Licence types: GPL 2.0, GPL 3.0 and later.
+   Obligation: if a GPL file is compiled or linked into our product, the combined program must be released under the GPL, including our own code. Files in this category must therefore not be part of the shipped browser binaries; they need to be confirmed as tools or tests only, or removed or replaced.
+
+Contents of the attached sheet
+- File path within the WebKitGTK 2.35.1 source tree
+- Licence type found in the file header
+- Licence category (Permissive / Weak copyleft / Strong copyleft)
+- Remarks (for example: used only in tests or tools, modified by our team, licence header unclear)
+
+Request
+Please review the attached sheet and confirm:
+- The licence category assigned to the files
+- The handling of files in the strong copyleft category and files with an unclear licence
+- The approach for source code release (weak copyleft) and attribution (permissive)
+
+I am happy to walk through the sheet in a short call if that helps.
+
+Best regards,
+<Your name>
+<Team / Company>
+
+
+Subject: Knowledge sharing: WebKitGTK 2.35.1 source code licences (file-wise)
+
+Hi Team,
+
+For everyone's information, I have gone through the WebKitGTK 2.35.1 source code file by file and listed the licence of each source file. The attached Excel sheet has the complete list. This is shared for knowledge only; no action is needed.
+
+How the list was prepared
+- Every source file in the WebKitGTK 2.35.1 source tree (.c, .cpp, .h and related files) was checked individually.
+- The licence of each file was taken from the licence header and copyright notice at the top of the file.
+- Each file was then grouped into one of three licence categories, described below.
+
+Licence categories
+
+1. Permissive licences
+   Licence types: BSD (2-clause and 3-clause), MIT, Apache 2.0, zlib, Boost and similar.
+   What it means: the code can be used with proprietary code. Only the copyright notice and licence text need to be included with the product, for example on the open-source credits page.
+
+2. Weak copyleft licences
+   Licence types: LGPL 2.0, LGPL 2.1 and later, MPL.
+   What it means: the source code of these files, including any changes made to them, has to be made available. LGPL code stays in its own shared library that can be replaced, and proprietary code must not be compiled into that library. For MPL, the rule applies per file: only modified MPL files have to be released.
+
+3. Strong copyleft licences
+   Licence types: GPL 2.0, GPL 3.0 and later.
+   What it means: if a GPL file is compiled or linked into a product, the whole combined program, including proprietary code, has to be released under the GPL. Such files should not be part of shipped binaries.
+
+What the sheet contains
+- File path within the WebKitGTK 2.35.1 source tree
+- Licence type found in the file header
+- Licence category (Permissive / Weak copyleft / Strong copyleft)
+
+I hope this helps when working with WebKit code or adding new files. Feel free to reach out if you have any questions.
+
+Best regards,
+<Your name>
+<Team / Company>
