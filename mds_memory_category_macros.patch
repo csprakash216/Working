@@ -1,0 +1,977 @@
+diff -ruN mds_memory/Makefile b/mds_memory/Makefile
+--- a/mds_memory/Makefile	2026-12-03 03:42:46.000000000 +0530
++++ b/mds_memory/Makefile	2026-12-09 14:35:01.634459053 +0530
+@@ -61,7 +61,8 @@
+      $(BUILD)/experimental/test_checkpoints $(BUILD)/test/test_cxx $(BUILD)/debug/test_cxx \
+      $(BUILD)/stable/mds_bench $(BUILD)/debug/mds_bench $(BUILD)/experimental/mds_bench \
+      $(BUILD)/stable/mds_platform_check $(BUILD)/stable/user_guide_examples \
+-     $(BUILD)/debug/user_guide_examples $(BUILD)/test/test_stress
++     $(BUILD)/debug/user_guide_examples $(BUILD)/test/test_stress \
++     $(BUILD)/stable/test_category_macros $(BUILD)/debug/test_category_macros
+ 
+ # ---- library variants -------------------------------------------------------------
+ define VARIANT_RULES
+@@ -84,6 +85,10 @@
+ 	$$(CC) $(CSTD) $(OPT) $(ARCH_FLAGS) $(WARN) $(INC) $(FLAGS_$(1)) $(CFLAGS_EXTRA) $$< \
+ 	   $(BUILD)/$(1)/libmdsmem.a -o $$@ $(LDFLAGS_$(1)) $(LDLIBS)
+ 
++$(BUILD)/$(1)/test_category_macros: tests/test_category_macros.c $(BUILD)/$(1)/libmdsmem.a include/mds_memory_category.h
++	$$(CC) $(CSTD) $(OPT) $(ARCH_FLAGS) $(CWARN) $(INC) $(FLAGS_$(1)) $(CFLAGS_EXTRA) $$< \
++	   $(BUILD)/$(1)/libmdsmem.a -o $$@ $(LDFLAGS_$(1)) $(LDLIBS)
++
+ $(BUILD)/$(1)/test_stress: tests/test_stress.c $(BUILD)/$(1)/libmdsmem.a
+ 	$$(CC) $(CSTD) $(OPT) $(ARCH_FLAGS) $(WARN) $(INC) $(FLAGS_$(1)) $(CFLAGS_EXTRA) $$< \
+ 	   $(BUILD)/$(1)/libmdsmem.a -o $$@ $(LDFLAGS_$(1)) $(LDLIBS)
+@@ -115,9 +120,12 @@
+ $(foreach v,$(VARIANTS) asan tsan tsandebug tsanexp,$(eval $(call VARIANT_RULES,$(v))))
+ 
+ # ---- test runs --------------------------------------------------------------------
+-test: $(BUILD)/test/test_checkpoints $(BUILD)/debug/test_checkpoints $(BUILD)/test/test_cxx
++test: $(BUILD)/test/test_checkpoints $(BUILD)/debug/test_checkpoints $(BUILD)/test/test_cxx \
++      $(BUILD)/stable/test_category_macros $(BUILD)/debug/test_category_macros
+ 	$(BUILD)/test/test_checkpoints
+ 	$(BUILD)/debug/test_checkpoints
++	$(BUILD)/stable/test_category_macros
++	$(BUILD)/debug/test_category_macros
+ 	$(BUILD)/test/test_cxx
+ 
+ test-all: test $(BUILD)/experimental/test_checkpoints $(BUILD)/debug/test_cxx $(BUILD)/test/test_stress
+@@ -125,8 +133,9 @@
+ 	$(BUILD)/debug/test_cxx
+ 	$(BUILD)/test/test_stress 5
+ 
+-asan-test: $(BUILD)/asan/test_checkpoints $(BUILD)/asan/test_cxx
++asan-test: $(BUILD)/asan/test_checkpoints $(BUILD)/asan/test_cxx $(BUILD)/asan/test_category_macros
+ 	ASAN_OPTIONS=detect_leaks=1 $(BUILD)/asan/test_checkpoints
++	ASAN_OPTIONS=detect_leaks=1 $(BUILD)/asan/test_category_macros
+ 	ASAN_OPTIONS=detect_leaks=1 $(BUILD)/asan/test_cxx
+ 
+ tsan-test: $(BUILD)/tsan/test_checkpoints $(BUILD)/tsan/test_stress $(BUILD)/tsandebug/test_stress $(BUILD)/tsanexp/test_checkpoints $(BUILD)/tsanexp/test_stress
+@@ -136,7 +145,9 @@
+ 	TSAN_OPTIONS=halt_on_error=1 $(BUILD)/tsanexp/test_checkpoints
+ 	TSAN_OPTIONS=halt_on_error=1 $(BUILD)/tsanexp/test_stress 3
+ 
+-valgrind-test: $(BUILD)/test/test_checkpoints $(BUILD)/debug/test_checkpoints
++valgrind-test: $(BUILD)/test/test_checkpoints $(BUILD)/debug/test_checkpoints $(BUILD)/debug/test_category_macros
++	valgrind --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite \
++	   $(BUILD)/debug/test_category_macros
+ 	MDS_TEST_UNDER_VALGRIND=1 valgrind --error-exitcode=9 --leak-check=full \
+ 	   --errors-for-leak-kinds=definite $(BUILD)/test/test_checkpoints
+ 	MDS_TEST_UNDER_VALGRIND=1 valgrind --error-exitcode=9 --leak-check=full \
+diff -ruN mds_memory/README.md b/mds_memory/README.md
+--- a/mds_memory/README.md	2026-12-03 03:49:54.000000000 +0530
++++ b/mds_memory/README.md	2026-12-09 14:36:45.460666583 +0530
+@@ -41,6 +41,14 @@
+ Sections 18 (checkpoint 5 onward) through 25 were not received. They are covered by best
+ interpretation only (thread, statistics, shutdown, budget, fork and partition tests).
+ 
++## Per-category macros
++
++`include/mds_memory_category.h` gives every category its own allocation and free macros
++(`MDS_XML_ATTR_STRDUP()`, `MDS_STRUCT_MEMBER_STR_ASSIGN()`, `MDS_STRUCT_NEW()`,
++`MDS_TABLE_NEW()`, `MDS_STRDUP()`, `MDS_<PREFIX>_FREE_NULL()`, ...). Debug builds check that
++a block is freed with its own category's macro (E027). Tests: `tests/test_category_macros.c`
++(183 checks, stable and debug, ASan, TSan, Valgrind clean on x86_64).
++
+ ## Layout
+ 
+ ```
+diff -ruN mds_memory/docs/MDS_MEMORY_API_REFERENCE.md b/mds_memory/docs/MDS_MEMORY_API_REFERENCE.md
+--- a/mds_memory/docs/MDS_MEMORY_API_REFERENCE.md	2026-12-03 03:51:22.000000000 +0530
++++ b/mds_memory/docs/MDS_MEMORY_API_REFERENCE.md	2026-12-09 14:36:45.459656161 +0530
+@@ -34,6 +34,47 @@
+ | `mds_str_assign(&field, src, cat)` | `mds_str_assign_impl` | Copy first, then free the old value. |
+ | `mds_grow_buffer(&buf, &cap, needed, cat)` | `mds_grow_buffer_impl` | Geometric growth. |
+ | `size_t mds_alloc_size(const void *ptr)` | | Requested size of a live block; 0 if the block is invalid. |
++| `int mds_alloc_category(const void *ptr)` | | Category of a live block; -1 if the block is invalid or NULL. |
++| `mds_free_expect_impl(ptr, cat, file, line)` | | Free with category check (E027 on mismatch, block released). Used by the category free macros. |
++
++### Per-category macros (`mds_memory_category.h`)
++
++`#include "mds_memory_category.h"` (it includes `mds_memory.h`). Each prefix has the same 12
++macros; the category is fixed by the prefix, `__FILE__`/`__LINE__` are the caller's.
++
++| Prefix | Category |
++|---|---|
++| `MDS_XML_DOC_` | `XML_DOCUMENT` |
++| `MDS_XML_TAG_` | `XML_TAG` |
++| `MDS_XML_ELEMENT_` | `XML_ELEMENT` |
++| `MDS_XML_ATTR_` | `XML_ATTRIBUTE` |
++| `MDS_STRUCT_` | `STRUCTURE` |
++| `MDS_STRUCT_MEMBER_` | `STRUCT_MEMBER` |
++| `MDS_TABLE_` | `TABLE` |
++| `MDS_STRING_` | `STRING` |
++| `MDS_STRDUP_` | `STRDUP` |
++| `MDS_CACHE_` | `CACHE` |
++| `MDS_NETWORK_` | `NETWORK` |
++| `MDS_TEMP_PARSE_` | `TEMP_PARSE` |
++| `MDS_OTHER_` | `OTHER` |
++
++| Macro (after the prefix) | Implementation | Returns |
++|---|---|---|
++| `MALLOC(size)` | `mds_malloc_impl` | block or NULL |
++| `CALLOC(n, size)` | `mds_calloc_impl` | zeroed block or NULL (`n*size` checked) |
++| `REALLOC(ptr, size)` | `mds_realloc_impl` | new block or NULL (old one kept); moves the block to the prefix's category |
++| `REALLOC_SAFE(&ptr, size)` | `mds_realloc_safe_impl` | status; `ptr` updated only on success |
++| `REALLOCARRAY(ptr, n, size)` | `mds_reallocarray_impl` | as `REALLOC`, `n*size` checked |
++| `STRDUP(str)` / `STRNDUP(str, n)` | `mds_strdup_impl` / `mds_strndup_impl` | copy or NULL (NULL `str`: E013) |
++| `MEMDUP(src, n)` | `mds_memdup_impl` | copy or NULL |
++| `STR_ASSIGN(&field, src)` | `mds_str_assign_impl` | status; self-assignment safe, field unchanged on failure |
++| `GROW_BUFFER(&buf, &cap, needed)` | `mds_grow_buffer_impl` | status |
++| `FREE(ptr)` | `mds_free_expect_impl` (check on) / `mds_free_impl` (check off) | — |
++| `FREE_NULL(ptr)` | as `FREE`, then `ptr = NULL` | — |
++
++Short forms and typed helpers: `MDS_STRDUP(str)`, `MDS_STRNDUP(str, n)` (category `STRDUP`),
++`MDS_STRUCT_NEW(type)`, `MDS_STRUCT_DELETE(ptr)`, `MDS_TABLE_NEW(type, n)`,
++`MDS_TABLE_RESIZE(ptr, type, n)` (NULL on failure, old table kept), `MDS_TABLE_DELETE(ptr)`.
+ 
+ **Category argument:** an `MDS_CAT_*` value, or `MDS_CAT_CURRENT` (-1) for the thread's
+ scope category.
+diff -ruN mds_memory/docs/MDS_MEMORY_CONFIGURATION.md b/mds_memory/docs/MDS_MEMORY_CONFIGURATION.md
+--- a/mds_memory/docs/MDS_MEMORY_CONFIGURATION.md	2026-12-03 03:51:52.000000000 +0530
++++ b/mds_memory/docs/MDS_MEMORY_CONFIGURATION.md	2026-12-09 14:36:45.459953494 +0530
+@@ -15,6 +15,7 @@
+ | `MDS_MEM_ENABLE_DEBUG` | 0 | Debug machinery (table, quarantine, canaries). Development and field-debug builds only. |
+ | `MDS_MEM_ENABLE_EXPERIMENTAL` | 0 | Size-class backend. Must stay 0 in the stable profile. |
+ | `MDS_MEM_ENABLE_FAULT_INJECTION` | = DEBUG | `mds_memory_debug_fail_after()`. Test builds only. |
++| `MDS_MEM_CHECK_FREE_CATEGORY` | = DEBUG | 1: the category free macros (`mds_memory_category.h`) report E027 when a block is freed through another category's macro (the block is still released). 0: those macros are plain `mds_free()`, no cost. Can be enabled in a stable build for a field investigation (one header validation per free). |
+ 
+ <a name="limits"></a>
+ ## Limits (Section 26.3)
+diff -ruN mds_memory/docs/MDS_MEMORY_DEBUGGING_GUIDE.md b/mds_memory/docs/MDS_MEMORY_DEBUGGING_GUIDE.md
+--- a/mds_memory/docs/MDS_MEMORY_DEBUGGING_GUIDE.md	2026-12-03 03:53:28.000000000 +0530
++++ b/mds_memory/docs/MDS_MEMORY_DEBUGGING_GUIDE.md	2026-12-09 14:36:45.458982805 +0530
+@@ -67,6 +67,7 @@
+ | E024 | THREAD_SLOTS | slot claim | more than 64 live threads; they share a slot | raise `MDS_MEM_MAX_THREADS` if you need per-thread detail | `[MDS-MEM][WARN][E024] Thread slots exhausted; ...` | continue |
+ | E025 | WARN_THRESHOLD | budget | usage ≥ warn % | plan eviction | `[MDS-MEM][WARN][E025] Allocation budget approaching configured threshold. pool=xml used=858768 limit=1048576 threshold=80%` | continue |
+ | E026 | WARN_CRITICAL | budget | usage ≥ critical % | evict or drop now | `[MDS-MEM][ERROR][E026] Allocation budget reached critical threshold. pool=xml used=1023768 ...` | continue |
++| E027 | WARN_CATEGORY | category free macros (`MDS_<PREFIX>_FREE`, `mds_memory_category.h`) when `MDS_MEM_CHECK_FREE_CATEGORY` = 1 (default in debug) | block freed through the free macro of another category, e.g. an `XML_ATTRIBUTE` copy freed with `MDS_STRUCT_MEMBER_FREE`; the block **is** released | fix the ownership / macro at the printed site; `cat=` shows the block's real category | `[MDS-MEM][WARN][E027] Block freed with the free macro of another category; block released (ownership bug). fn=mds_free_expect cat=XML_ATTRIBUTE size=6 ... at parser.c:198` | continue (aborts only with `MDS_MEM_F_ABORT_ON_ERROR`) |
+ 
+ ### Why the application is not terminated for every error
+ 
+diff -ruN mds_memory/docs/MDS_MEMORY_USER_GUIDE.md b/mds_memory/docs/MDS_MEMORY_USER_GUIDE.md
+--- a/mds_memory/docs/MDS_MEMORY_USER_GUIDE.md	2026-12-03 03:50:53.000000000 +0530
++++ b/mds_memory/docs/MDS_MEMORY_USER_GUIDE.md	2026-12-09 14:37:01.844455368 +0530
+@@ -253,6 +253,46 @@
+ 
+ In C++ use `mds::CategoryScope scope(MDS_CAT_...)`.
+ 
++**Per-category macros** (`#include "mds_memory_category.h"`): the category is part of the
++macro name, so it cannot be forgotten or mistyped at the call site.
++
++```c
++#include "mds_memory_category.h"
++
++typedef struct programme { char *title; char *genre; } programme;
++
++programme *p = MDS_STRUCT_NEW(programme);                  /* STRUCTURE, zeroed       */
++char *tag    = MDS_XML_TAG_STRNDUP(name, name_length);     /* XML_TAG                 */
++char *value  = MDS_XML_ATTR_STRDUP(attribute_text);        /* XML_ATTRIBUTE           */
++char *line   = MDS_STRDUP(text);                           /* STRDUP (strdup)         */
++
++if((NULL != p) && (NULL != value))
++{
++   (void)MDS_STRUCT_MEMBER_STR_ASSIGN(&p->title, value);   /* owned copy, STRUCT_MEMBER */
++}
++MDS_XML_ATTR_FREE_NULL(value);                             /* value no longer needed  */
++MDS_XML_TAG_FREE_NULL(tag);
++MDS_STRDUP_FREE_NULL(line);
++
++/* destroy: members first, then the structure */
++if(NULL != p)
++{
++   MDS_STRUCT_MEMBER_FREE_NULL(p->title);
++   MDS_STRUCT_MEMBER_FREE_NULL(p->genre);
++   MDS_STRUCT_DELETE(p);
++}
++```
++
++Every prefix (`MDS_XML_DOC_`, `MDS_XML_TAG_`, `MDS_XML_ELEMENT_`, `MDS_XML_ATTR_`,
++`MDS_STRUCT_`, `MDS_STRUCT_MEMBER_`, `MDS_TABLE_`, `MDS_STRING_`, `MDS_STRDUP_`,
++`MDS_CACHE_`, `MDS_NETWORK_`, `MDS_TEMP_PARSE_`, `MDS_OTHER_`) has `MALLOC`, `CALLOC`,
++`REALLOC`, `REALLOC_SAFE`, `REALLOCARRAY`, `STRDUP`, `STRNDUP`, `MEMDUP`, `STR_ASSIGN`,
++`GROW_BUFFER`, `FREE` and `FREE_NULL` (API reference, "Per-category macros").
++
++Free with the macro of the **same** category. In debug builds a mismatch is reported as
++E027 with the block's real category (the block is still released); in the stable profile
++the free macros cost exactly what `mds_free()` costs.
++
+ ### Example 9: XML document processing
+ 
+ - **TinyXML2 version:** see `examples/mds_xml_tinyxml2.cpp`, function `mds_xml_parse_schedule()`:
+diff -ruN mds_memory/include/mds_memory.h b/mds_memory/include/mds_memory.h
+--- a/mds_memory/include/mds_memory.h	2026-12-03 03:49:04.000000000 +0530
++++ b/mds_memory/include/mds_memory.h	2026-12-09 14:33:01.756553188 +0530
+@@ -552,6 +552,36 @@
+  */
+    size_t mds_alloc_size(const void *ptr);
+ 
++   /*
++ * Function: mds_alloc_category
++ *
++ * Purpose:
++ *    Category recorded in the header of a live block.
++ * Returns:
++ *    mds_mem_category value (0 .. MDS_CAT_COUNT-1), or -1 if ptr is NULL or not a valid
++ *    live mds block.
++ * Thread safety:
++ *    Any thread; reads only the block header.
++ */
++   int mds_alloc_category(const void *ptr);
++
++   /*
++ * Function: mds_free_expect_impl
++ *
++ * Purpose:
++ *    mds_free_impl() that first checks the block's category against expected_category.
++ *    A mismatch is reported as MDS_MEMORY_WARN_CATEGORY_MISMATCH (E027, rate-limited,
++ *    counted) and the block is released anyway: the mismatch points to an ownership bug,
++ *    not to a corrupted block. Invalid and double frees are handled exactly as by
++ *    mds_free_impl().
++ *    Used by the category free macros (mds_memory_category.h) when
++ *    MDS_MEM_CHECK_FREE_CATEGORY is 1; with 0 those macros call mds_free_impl() directly.
++ * Parameters:
++ *    ptr               - block to release (NULL is ignored).
++ *    expected_category - mds_mem_category the caller believes the block has.
++ */
++   void mds_free_expect_impl(void *ptr, int expected_category, const char *file, int line);
++
+ /* ---------------------------------------------------------------------------------- */
+ /* Allocation macros: the API to use in application code                              */
+ /* ---------------------------------------------------------------------------------- */
+diff -ruN mds_memory/include/mds_memory_category.h b/mds_memory/include/mds_memory_category.h
+--- a/mds_memory/include/mds_memory_category.h	1970-01-01 05:30:00.000000000 +0530
++++ b/mds_memory/include/mds_memory_category.h	2026-12-09 14:34:13.557728275 +0530
+@@ -0,0 +1,379 @@
++/*
++ * File: mds_memory_category.h
++ *
++ * Purpose:
++ *    One set of allocation / free macros per memory category, so application code states
++ *    WHAT the memory is at every call site without passing a category argument:
++ *
++ *       title = MDS_XML_ATTR_STRDUP(value);          (XML attribute copy)
++ *       prog  = MDS_STRUCT_NEW(mds_programme);       (application structure)
++ *       MDS_STRUCT_MEMBER_STR_ASSIGN(&prog->title, title);
++ *       MDS_XML_ATTR_FREE_NULL(title);
++ *       MDS_STRUCT_DELETE(prog);
++ *
++ *    Every macro expands to the existing mds_*_impl() functions with the category constant
++ *    and the caller's __FILE__/__LINE__, so statistics, budgets (the XML budget covers the
++ *    four XML categories), backend routing and debug tracking work per category exactly as
++ *    with mds_malloc_cat()/mds_strdup_cat().
++ *
++ * Macro families (PREFIX = one row of the table below):
++ *
++ *    PREFIX_MALLOC(size)               new block, uninitialised
++ *    PREFIX_CALLOC(n, size)            new zeroed block, n*size overflow checked
++ *    PREFIX_REALLOC(ptr, size)         like realloc: NULL on failure, ptr still valid
++ *    PREFIX_REALLOC_SAFE(&ptr, size)   returns status; ptr updated only on success
++ *    PREFIX_REALLOCARRAY(ptr, n, size) realloc with n*size overflow check
++ *    PREFIX_STRDUP(str)                string copy
++ *    PREFIX_STRNDUP(str, n)            copy of at most n characters, always terminated
++ *    PREFIX_MEMDUP(src, n)             copy of n bytes
++ *    PREFIX_STR_ASSIGN(&field, src)    replace an owned string safely (self-assignment safe,
++ *                                      field unchanged on failure); src NULL frees the field
++ *    PREFIX_GROW_BUFFER(&buf, &cap, needed)  geometric growth for buffers
++ *    PREFIX_FREE(ptr)                  release
++ *    PREFIX_FREE_NULL(ptr)             release and set the variable to NULL
++ *
++ *    PREFIX            category                 use for
++ *    MDS_XML_DOC       MDS_CAT_XML_DOCUMENT     XML document text / parser document objects
++ *    MDS_XML_TAG       MDS_CAT_XML_TAG          tag names copied out of XML
++ *    MDS_XML_ELEMENT   MDS_CAT_XML_ELEMENT      element objects created while walking XML
++ *    MDS_XML_ATTR      MDS_CAT_XML_ATTRIBUTE    attribute values copied out of XML
++ *    MDS_STRUCT        MDS_CAT_STRUCTURE        application structures
++ *    MDS_STRUCT_MEMBER MDS_CAT_STRUCT_MEMBER    heap members owned by a structure
++ *    MDS_TABLE         MDS_CAT_TABLE            arrays / tables of structures
++ *    MDS_STRING        MDS_CAT_STRING           generic string buffers
++ *    MDS_STRDUP        MDS_CAT_STRDUP           plain string copies (strdup replacement)
++ *    MDS_CACHE         MDS_CAT_CACHE            cache entries and cache-owned data
++ *    MDS_NETWORK       MDS_CAT_NETWORK          network / download buffers
++ *    MDS_TEMP_PARSE    MDS_CAT_TEMP_PARSE       temporary parsing buffers
++ *    MDS_OTHER         MDS_CAT_OTHER            everything else
++ *
++ *    Short forms: MDS_STRDUP(str) == MDS_STRDUP_STRDUP(str), MDS_STRNDUP(str, n),
++ *    MDS_STRDUP_FREE(ptr). Typed helpers: MDS_STRUCT_NEW(type), MDS_STRUCT_DELETE(ptr),
++ *    MDS_TABLE_NEW(type, n), MDS_TABLE_RESIZE(ptr, type, n), MDS_TABLE_DELETE(ptr).
++ *
++ * Category-checked free:
++ *    With MDS_MEM_CHECK_FREE_CATEGORY = 1 (default in debug builds) every PREFIX_FREE checks
++ *    that the block really has that category. A mismatch (e.g. an XML attribute copy freed
++ *    with MDS_STRUCT_MEMBER_FREE) is reported once per rate-limit window as
++ *       [MDS-MEM][WARN][E027] Block freed with the free macro of another category ...
++ *    with the block's real category, and the block is released anyway. With 0 (default in
++ *    the stable production profile) PREFIX_FREE is exactly mds_free(): no extra cost.
++ *    Any free macro may release any mds block; the check only reveals ownership mistakes.
++ *
++ * Ownership rules (unchanged from mds_memory.h):
++ *    - The caller owns every block returned by these macros and must release it once.
++ *    - PREFIX_REALLOC* moves the block (and its budget charge) to PREFIX's category
++ *      (mds_realloc_impl()). Normally keep one prefix per pointer; a deliberate hand-over
++ *      is allowed, e.g. a downloaded MDS_NETWORK buffer re-categorised as the XML
++ *      document with MDS_XML_DOC_REALLOC(buf, used_size).
++ *    - Arena (mds_arena.h) and pool (mds_pool.h) memory is NOT released with these macros.
++ *
++ * Thread safety:
++ *    As the underlying functions: any thread, after mds_memory_init().
++ *
++ * Usage:
++ *    #include "mds_memory_category.h"       (includes mds_memory.h)
++ */
++
++#ifndef MDS_MEMORY_CATEGORY_H
++#define MDS_MEMORY_CATEGORY_H
++
++#include "mds_memory.h"
++
++/* ---------------------------------------------------------------------------------- */
++/* Internal building blocks (use the PREFIX_* macros below, not these)                */
++/* ---------------------------------------------------------------------------------- */
++#define MDS__CAT_MALLOC(size, cat)       mds_malloc_impl((size), (cat), __FILE__, __LINE__)
++#define MDS__CAT_CALLOC(n, size, cat)    mds_calloc_impl((n), (size), (cat), __FILE__, __LINE__)
++#define MDS__CAT_REALLOC(ptr, size, cat) mds_realloc_impl((ptr), (size), (cat), __FILE__, __LINE__)
++#define MDS__CAT_REALLOC_SAFE(pptr, size, cat)                                                     \
++   mds_realloc_safe_impl((void **)(pptr), (size), (cat), __FILE__, __LINE__)
++#define MDS__CAT_REALLOCARRAY(ptr, n, size, cat)                                                   \
++   mds_reallocarray_impl((ptr), (n), (size), (cat), __FILE__, __LINE__)
++#define MDS__CAT_STRDUP(str, cat)     mds_strdup_impl((str), (cat), __FILE__, __LINE__)
++#define MDS__CAT_STRNDUP(str, n, cat) mds_strndup_impl((str), (n), (cat), __FILE__, __LINE__)
++#define MDS__CAT_MEMDUP(src, n, cat)  mds_memdup_impl((src), (n), (cat), __FILE__, __LINE__)
++#define MDS__CAT_STR_ASSIGN(pfield, src, cat)                                                      \
++   mds_str_assign_impl((pfield), (src), (cat), __FILE__, __LINE__)
++#define MDS__CAT_GROW_BUFFER(pbuf, pcap, needed, cat)                                              \
++   mds_grow_buffer_impl((void **)(pbuf), (pcap), (needed), (cat), __FILE__, __LINE__)
++
++#if MDS_MEM_CHECK_FREE_CATEGORY
++# define MDS__CAT_FREE(ptr, cat) mds_free_expect_impl((ptr), (cat), __FILE__, __LINE__)
++#else
++# define MDS__CAT_FREE(ptr, cat) mds_free_impl((ptr), __FILE__, __LINE__)
++#endif
++
++#define MDS__CAT_FREE_NULL(ptr, cat)                                                               \
++   do                                                                                              \
++   {                                                                                               \
++      MDS__CAT_FREE((ptr), (cat));                                                                 \
++      (ptr) = NULL;                                                                                \
++   } while(0)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_XML_DOC_*  ->  MDS_CAT_XML_DOCUMENT: XML document text and parser document objects    */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_XML_DOC_MALLOC(size)       MDS__CAT_MALLOC((size), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_CALLOC(n, size)    MDS__CAT_CALLOC((n), (size), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_REALLOC(ptr, size) MDS__CAT_REALLOC((ptr), (size), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_REALLOC_SAFE(pptr, size)                                                       \
++   MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_REALLOCARRAY(ptr, n, size)                                                     \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_STRDUP(str)     MDS__CAT_STRDUP((str), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_STRNDUP(str, n) MDS__CAT_STRNDUP((str), (n), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_MEMDUP(src, n)  MDS__CAT_MEMDUP((src), (n), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_STR_ASSIGN(pfield, src)                                                        \
++   MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_GROW_BUFFER(pbuf, pcap, needed)                                                \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_XML_DOCUMENT)
++#define MDS_XML_DOC_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_XML_DOCUMENT)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_XML_TAG_*  ->  MDS_CAT_XML_TAG: tag names copied out of XML                     */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_XML_TAG_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_REALLOCARRAY(ptr, n, size)                                                     \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_GROW_BUFFER(pbuf, pcap, needed)                                                \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_XML_TAG)
++#define MDS_XML_TAG_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_XML_TAG)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_XML_ELEMENT_*  ->  MDS_CAT_XML_ELEMENT: element-level objects created while walking XML */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_XML_ELEMENT_MALLOC(size)       MDS__CAT_MALLOC((size), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_CALLOC(n, size)    MDS__CAT_CALLOC((n), (size), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_REALLOC(ptr, size) MDS__CAT_REALLOC((ptr), (size), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_REALLOC_SAFE(pptr, size)                                                   \
++   MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_REALLOCARRAY(ptr, n, size)                                                 \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_STRDUP(str)     MDS__CAT_STRDUP((str), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_STRNDUP(str, n) MDS__CAT_STRNDUP((str), (n), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_MEMDUP(src, n)  MDS__CAT_MEMDUP((src), (n), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_STR_ASSIGN(pfield, src)                                                    \
++   MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_GROW_BUFFER(pbuf, pcap, needed)                                            \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_XML_ELEMENT)
++#define MDS_XML_ELEMENT_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_XML_ELEMENT)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_XML_ATTR_*  ->  MDS_CAT_XML_ATTRIBUTE: attribute values copied out of XML       */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_XML_ATTR_MALLOC(size)       MDS__CAT_MALLOC((size), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_CALLOC(n, size)    MDS__CAT_CALLOC((n), (size), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_REALLOC(ptr, size) MDS__CAT_REALLOC((ptr), (size), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_REALLOC_SAFE(pptr, size)                                                      \
++   MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_REALLOCARRAY(ptr, n, size)                                                    \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_STRDUP(str)     MDS__CAT_STRDUP((str), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_STRNDUP(str, n) MDS__CAT_STRNDUP((str), (n), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_MEMDUP(src, n)  MDS__CAT_MEMDUP((src), (n), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_STR_ASSIGN(pfield, src)                                                       \
++   MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_GROW_BUFFER(pbuf, pcap, needed)                                               \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_XML_ATTRIBUTE)
++#define MDS_XML_ATTR_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_XML_ATTRIBUTE)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_STRUCT_*  ->  MDS_CAT_STRUCTURE: application structures (programme, service, event, ...) */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_STRUCT_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_REALLOCARRAY(ptr, n, size)                                                      \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_GROW_BUFFER(pbuf, pcap, needed)                                                 \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_STRUCTURE)
++#define MDS_STRUCT_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_STRUCTURE)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_STRUCT_MEMBER_*  ->  MDS_CAT_STRUCT_MEMBER: heap members owned by a structure         */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_STRUCT_MEMBER_MALLOC(size)       MDS__CAT_MALLOC((size), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_CALLOC(n, size)    MDS__CAT_CALLOC((n), (size), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_REALLOC(ptr, size) MDS__CAT_REALLOC((ptr), (size), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_REALLOC_SAFE(pptr, size)                                                 \
++   MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_REALLOCARRAY(ptr, n, size)                                               \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_STRDUP(str)     MDS__CAT_STRDUP((str), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_STRNDUP(str, n) MDS__CAT_STRNDUP((str), (n), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_MEMDUP(src, n)  MDS__CAT_MEMDUP((src), (n), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_STR_ASSIGN(pfield, src)                                                  \
++   MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_GROW_BUFFER(pbuf, pcap, needed)                                          \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_STRUCT_MEMBER)
++#define MDS_STRUCT_MEMBER_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_STRUCT_MEMBER)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_TABLE_*  ->  MDS_CAT_TABLE: arrays / tables of structures                       */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_TABLE_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_TABLE)
++#define MDS_TABLE_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_TABLE)
++#define MDS_TABLE_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_TABLE)
++#define MDS_TABLE_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_TABLE)
++#define MDS_TABLE_REALLOCARRAY(ptr, n, size)                                                       \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_TABLE)
++#define MDS_TABLE_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_TABLE)
++#define MDS_TABLE_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_TABLE)
++#define MDS_TABLE_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_TABLE)
++#define MDS_TABLE_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_TABLE)
++#define MDS_TABLE_GROW_BUFFER(pbuf, pcap, needed)                                                  \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_TABLE)
++#define MDS_TABLE_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_TABLE)
++#define MDS_TABLE_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_TABLE)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_STRING_*  ->  MDS_CAT_STRING: generic string buffers built by the application   */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_STRING_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_STRING)
++#define MDS_STRING_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_STRING)
++#define MDS_STRING_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_STRING)
++#define MDS_STRING_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_STRING)
++#define MDS_STRING_REALLOCARRAY(ptr, n, size)                                                      \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_STRING)
++#define MDS_STRING_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_STRING)
++#define MDS_STRING_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_STRING)
++#define MDS_STRING_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_STRING)
++#define MDS_STRING_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_STRING)
++#define MDS_STRING_GROW_BUFFER(pbuf, pcap, needed)                                                 \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_STRING)
++#define MDS_STRING_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_STRING)
++#define MDS_STRING_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_STRING)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_STRDUP_*  ->  MDS_CAT_STRDUP: plain string copies (strdup replacement)          */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_STRDUP_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_STRDUP)
++#define MDS_STRDUP_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_STRDUP)
++#define MDS_STRDUP_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_STRDUP)
++#define MDS_STRDUP_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_STRDUP)
++#define MDS_STRDUP_REALLOCARRAY(ptr, n, size)                                                      \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_STRDUP)
++#define MDS_STRDUP_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_STRDUP)
++#define MDS_STRDUP_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_STRDUP)
++#define MDS_STRDUP_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_STRDUP)
++#define MDS_STRDUP_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_STRDUP)
++#define MDS_STRDUP_GROW_BUFFER(pbuf, pcap, needed)                                                 \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_STRDUP)
++#define MDS_STRDUP_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_STRDUP)
++#define MDS_STRDUP_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_STRDUP)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_CACHE_*  ->  MDS_CAT_CACHE: cache entries and cache-owned data                  */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_CACHE_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_CACHE)
++#define MDS_CACHE_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_CACHE)
++#define MDS_CACHE_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_CACHE)
++#define MDS_CACHE_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_CACHE)
++#define MDS_CACHE_REALLOCARRAY(ptr, n, size)                                                       \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_CACHE)
++#define MDS_CACHE_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_CACHE)
++#define MDS_CACHE_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_CACHE)
++#define MDS_CACHE_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_CACHE)
++#define MDS_CACHE_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_CACHE)
++#define MDS_CACHE_GROW_BUFFER(pbuf, pcap, needed)                                                  \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_CACHE)
++#define MDS_CACHE_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_CACHE)
++#define MDS_CACHE_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_CACHE)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_NETWORK_*  ->  MDS_CAT_NETWORK: network collection / download buffers           */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_NETWORK_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_NETWORK)
++#define MDS_NETWORK_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_NETWORK)
++#define MDS_NETWORK_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_NETWORK)
++#define MDS_NETWORK_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_NETWORK)
++#define MDS_NETWORK_REALLOCARRAY(ptr, n, size)                                                     \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_NETWORK)
++#define MDS_NETWORK_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_NETWORK)
++#define MDS_NETWORK_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_NETWORK)
++#define MDS_NETWORK_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_NETWORK)
++#define MDS_NETWORK_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_NETWORK)
++#define MDS_NETWORK_GROW_BUFFER(pbuf, pcap, needed)                                                \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_NETWORK)
++#define MDS_NETWORK_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_NETWORK)
++#define MDS_NETWORK_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_NETWORK)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_TEMP_PARSE_*  ->  MDS_CAT_TEMP_PARSE: temporary parsing buffers (freed when parsing ends) */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_TEMP_PARSE_MALLOC(size)       MDS__CAT_MALLOC((size), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_CALLOC(n, size)    MDS__CAT_CALLOC((n), (size), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_REALLOC(ptr, size) MDS__CAT_REALLOC((ptr), (size), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_REALLOC_SAFE(pptr, size)                                                    \
++   MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_REALLOCARRAY(ptr, n, size)                                                  \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_STRDUP(str)     MDS__CAT_STRDUP((str), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_STRNDUP(str, n) MDS__CAT_STRNDUP((str), (n), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_MEMDUP(src, n)  MDS__CAT_MEMDUP((src), (n), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_STR_ASSIGN(pfield, src)                                                     \
++   MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_GROW_BUFFER(pbuf, pcap, needed)                                             \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_TEMP_PARSE)
++#define MDS_TEMP_PARSE_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_TEMP_PARSE)
++
++/* ---------------------------------------------------------------------------------- */
++/* MDS_OTHER_*  ->  MDS_CAT_OTHER: everything else                                     */
++/* ---------------------------------------------------------------------------------- */
++#define MDS_OTHER_MALLOC(size)             MDS__CAT_MALLOC((size), MDS_CAT_OTHER)
++#define MDS_OTHER_CALLOC(n, size)          MDS__CAT_CALLOC((n), (size), MDS_CAT_OTHER)
++#define MDS_OTHER_REALLOC(ptr, size)       MDS__CAT_REALLOC((ptr), (size), MDS_CAT_OTHER)
++#define MDS_OTHER_REALLOC_SAFE(pptr, size) MDS__CAT_REALLOC_SAFE((pptr), (size), MDS_CAT_OTHER)
++#define MDS_OTHER_REALLOCARRAY(ptr, n, size)                                                       \
++   MDS__CAT_REALLOCARRAY((ptr), (n), (size), MDS_CAT_OTHER)
++#define MDS_OTHER_STRDUP(str)             MDS__CAT_STRDUP((str), MDS_CAT_OTHER)
++#define MDS_OTHER_STRNDUP(str, n)         MDS__CAT_STRNDUP((str), (n), MDS_CAT_OTHER)
++#define MDS_OTHER_MEMDUP(src, n)          MDS__CAT_MEMDUP((src), (n), MDS_CAT_OTHER)
++#define MDS_OTHER_STR_ASSIGN(pfield, src) MDS__CAT_STR_ASSIGN((pfield), (src), MDS_CAT_OTHER)
++#define MDS_OTHER_GROW_BUFFER(pbuf, pcap, needed)                                                  \
++   MDS__CAT_GROW_BUFFER((pbuf), (pcap), (needed), MDS_CAT_OTHER)
++#define MDS_OTHER_FREE(ptr)      MDS__CAT_FREE((ptr), MDS_CAT_OTHER)
++#define MDS_OTHER_FREE_NULL(ptr) MDS__CAT_FREE_NULL((ptr), MDS_CAT_OTHER)
++
++/* ---------------------------------------------------------------------------------- */
++/* Short forms and typed helpers                                                      */
++/* ---------------------------------------------------------------------------------- */
++
++/* strdup replacement in the STRDUP category. */
++#define MDS_STRDUP(str)     MDS_STRDUP_STRDUP(str)
++#define MDS_STRNDUP(str, n) MDS_STRDUP_STRNDUP((str), (n))
++
++/* One zeroed application structure: prog = MDS_STRUCT_NEW(mds_programme); */
++#define MDS_STRUCT_NEW(type) ((type *)MDS__CAT_CALLOC(1U, sizeof(type), MDS_CAT_STRUCTURE))
++/* Releases a structure (not its members: free those first) and sets the pointer to NULL. */
++#define MDS_STRUCT_DELETE(ptr) MDS_STRUCT_FREE_NULL(ptr)
++
++/* Zeroed table of n structures: table = MDS_TABLE_NEW(mds_service, count); */
++#define MDS_TABLE_NEW(type, n) ((type *)MDS__CAT_CALLOC((n), sizeof(type), MDS_CAT_TABLE))
++/* Resizes a table to n elements (overflow checked). NULL on failure, old table still valid:
++ *    tmp = MDS_TABLE_RESIZE(table, mds_service, new_count); if(NULL != tmp) table = tmp; */
++#define MDS_TABLE_RESIZE(ptr, type, n)                                                             \
++   ((type *)MDS__CAT_REALLOCARRAY((ptr), (n), sizeof(type), MDS_CAT_TABLE))
++#define MDS_TABLE_DELETE(ptr) MDS_TABLE_FREE_NULL(ptr)
++
++#endif /* MDS_MEMORY_CATEGORY_H */
+diff -ruN mds_memory/include/mds_memory_config.h b/mds_memory/include/mds_memory_config.h
+--- a/mds_memory/include/mds_memory_config.h	2026-12-03 03:49:04.000000000 +0530
++++ b/mds_memory/include/mds_memory_config.h	2026-12-09 14:33:01.756417291 +0530
+@@ -76,6 +76,19 @@
+ #endif
+ 
+ /* Human readable profile name, printed in reports and at initialization. */
++/*
++ * MDS_MEM_CHECK_FREE_CATEGORY
++ *    1 = the category free macros (MDS_XML_TAG_FREE(), MDS_STRUCT_MEMBER_FREE(), ...,
++ *        mds_memory_category.h) check that the block belongs to that category and report
++ *        MDS_MEMORY_WARN_CATEGORY_MISMATCH (E027) when it does not. The block is released
++ *        either way (its header knows the real category).
++ *    0 = the category free macros are plain mds_free(): no extra call, no extra check.
++ *    Default: on in debug builds, off in the stable production profile.
++ */
++#ifndef MDS_MEM_CHECK_FREE_CATEGORY
++# define MDS_MEM_CHECK_FREE_CATEGORY MDS_MEM_ENABLE_DEBUG
++#endif
++
+ #if MDS_MEM_ENABLE_EXPERIMENTAL
+ # define MDS_MEM_PROFILE_NAME "experimental"
+ #elif MDS_MEM_ENABLE_DEBUG
+diff -ruN mds_memory/include/mds_memory_types.h b/mds_memory/include/mds_memory_types.h
+--- a/mds_memory/include/mds_memory_types.h	2026-12-03 03:49:04.000000000 +0530
++++ b/mds_memory/include/mds_memory_types.h	2026-12-09 14:32:49.257275123 +0530
+@@ -53,6 +53,8 @@
+       MDS_MEMORY_ERROR_THREAD_SLOTS = 24,    /* thread slots exhausted, using shared slot */
+       MDS_MEMORY_WARN_THRESHOLD = 25,        /* budget usage crossed the warning threshold */
+       MDS_MEMORY_WARN_CRITICAL = 26,         /* budget usage crossed the critical threshold */
++      MDS_MEMORY_WARN_CATEGORY_MISMATCH = 27, /* category free macro used for a block of another
++                                                 category (block is still released) */
+       MDS_MEMORY_STATUS_COUNT
+    } mds_memory_status;
+ 
+diff -ruN mds_memory/src/mds_memory.c b/mds_memory/src/mds_memory.c
+--- a/mds_memory/src/mds_memory.c	2026-12-03 03:49:04.000000000 +0530
++++ b/mds_memory/src/mds_memory.c	2026-12-09 14:33:01.757757441 +0530
+@@ -551,6 +551,21 @@
+    mds__free_internal(ptr, "mds_free", file, line);
+ }
+ 
++void mds_free_expect_impl(void *ptr, int expected_category, const char *file, int line)
++{
++   if((NULL != ptr) && (MDS_HV_OK == mds__hdr_validate(ptr)))
++   {
++      const mds_hdr *h = mds__hdr_of(ptr);
++      if((int)h->cat != expected_category)
++      {
++         mds__report(MDS_MEMORY_WARN_CATEGORY_MISMATCH, "mds_free_expect", ptr, h->size,
++                     (int)h->cat, file, line, NULL, 0, NULL, 0);
++      }
++   }
++   /* Invalid / double free: the normal free path reports and refuses it. */
++   mds__free_internal(ptr, "mds_free_expect", file, line);
++}
++
+ void mds_free_fn(void *ptr)
+ {
+    mds__free_internal(ptr, "mds_free_fn", "mds_free_fn", 0);
+@@ -936,6 +951,15 @@
+    return mds__hdr_of(ptr)->size;
+ }
+ 
++int mds_alloc_category(const void *ptr)
++{
++   if((NULL == ptr) || (MDS_HV_OK != mds__hdr_validate(ptr)))
++   {
++      return -1;
++   }
++   return (int)mds__hdr_of(ptr)->cat;
++}
++
+ /* ---------------------------------------------------------------------------------- */
+ /* Flags, validation helpers                                                          */
+ /* ---------------------------------------------------------------------------------- */
+diff -ruN mds_memory/src/mds_memory_diag.c b/mds_memory/src/mds_memory_diag.c
+--- a/mds_memory/src/mds_memory_diag.c	2026-12-03 03:49:04.000000000 +0530
++++ b/mds_memory/src/mds_memory_diag.c	2026-12-09 14:36:51.340944970 +0530
+@@ -38,7 +38,7 @@
+    "HEADER_CORRUPT",  "BUFFER_OVERFLOW",  "REALLOC_INVALID", "NULL_STRING",  "TRACKING_FULL",
+    "STATS_TRUNCATED", "BACKEND",          "STATE",           "BUSY",         "SYSTEM",
+    "INIT_FAILED",     "OUTSTANDING",      "HEAP_VALIDATION", "FAILED_STATE", "THREAD_SLOTS",
+-   "WARN_THRESHOLD",  "WARN_CRITICAL"};
++   "WARN_THRESHOLD",  "WARN_CRITICAL",    "WARN_CATEGORY"};
+ 
+ /* Console level of each code. */
+ static const uint8_t k_status_level[MDS_MEMORY_STATUS_COUNT] = {
+@@ -47,7 +47,7 @@
+    MDS_MEM_LOG_ERROR, MDS_MEM_LOG_ERROR, MDS_MEM_LOG_ERROR, MDS_MEM_LOG_ERROR, MDS_MEM_LOG_WARN,
+    MDS_MEM_LOG_WARN,  MDS_MEM_LOG_ERROR, MDS_MEM_LOG_ERROR, MDS_MEM_LOG_WARN,  MDS_MEM_LOG_ERROR,
+    MDS_MEM_LOG_ERROR, MDS_MEM_LOG_WARN,  MDS_MEM_LOG_ERROR, MDS_MEM_LOG_ERROR, MDS_MEM_LOG_WARN,
+-   MDS_MEM_LOG_WARN,  MDS_MEM_LOG_ERROR};
++   MDS_MEM_LOG_WARN,  MDS_MEM_LOG_ERROR, MDS_MEM_LOG_WARN};
+ 
+ /* Sentence printed for each code (NO_MEMORY has per-function variants, see below). */
+ static const char *const k_status_text[MDS_MEMORY_STATUS_COUNT] = {
+@@ -77,7 +77,8 @@
+    "Memory manager is fail-closed after confirmed corruption; allocation refused.",
+    "Thread slots exhausted; additional threads share one statistics slot.",
+    "Allocation budget approaching configured threshold.",
+-   "Allocation budget reached critical threshold."};
++   "Allocation budget reached critical threshold.",
++   "Block freed with the free macro of another category; block released (ownership bug)."};
+ 
+ static const char *const k_level_name[4] = {"INFO", "WARN", "ERROR", "FATAL"};
+ 
+@@ -358,6 +359,7 @@
+       case MDS_MEMORY_ERROR_NULL_STRING:
+       case MDS_MEMORY_ERROR_BACKEND:
+       case MDS_MEMORY_ERROR_HEAP_VALIDATION:
++      case MDS_MEMORY_WARN_CATEGORY_MISMATCH:
+          return 1;
+       default:
+          return 0;
+diff -ruN mds_memory/tests/test_category_macros.c b/mds_memory/tests/test_category_macros.c
+--- a/mds_memory/tests/test_category_macros.c	1970-01-01 05:30:00.000000000 +0530
++++ b/mds_memory/tests/test_category_macros.c	2026-12-09 14:36:51.403369840 +0530
+@@ -0,0 +1,234 @@
++/*
++ * File: test_category_macros.c
++ *
++ * Purpose:
++ *    Tests of the per-category allocation / free macros (mds_memory_category.h):
++ *    every prefix allocates in its own category, the string / buffer / table helpers
++ *    behave like the mds_*_cat() functions, the category-checked free reports E027 on a
++ *    mismatch (only when MDS_MEM_CHECK_FREE_CATEGORY is 1) and still releases the block,
++ *    and nothing is left allocated at shutdown.
++ *
++ *    Built for every library variant (stable: check off, debug: check on, asan, tsan).
++ */
++
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include "mds_memory_category.h"
++
++static int g_checks = 0;
++static int g_failures = 0;
++
++#define CHECK(cond)                                                                                \
++   do                                                                                              \
++   {                                                                                               \
++      g_checks++;                                                                                  \
++      if(!(cond))                                                                                  \
++      {                                                                                            \
++         g_failures++;                                                                             \
++         fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                           \
++      }                                                                                            \
++   } while(0)
++
++typedef struct test_programme
++{
++   char *title;
++   char *description;
++   int duration;
++} test_programme;
++
++static mds_mem_snapshot g_snapshot;
++
++static int64_t live_bytes_of(int category)
++{
++   (void)mds_memory_get_stats(&g_snapshot);
++   return g_snapshot.cat[category].live_bytes;
++}
++
++static uint64_t errors_of(int code)
++{
++   (void)mds_memory_get_stats(&g_snapshot);
++   return g_snapshot.errors[code];
++}
++
++/* One MALLOC/CALLOC/STRDUP/FREE round per prefix: the block must carry the category. */
++#define CHECK_PREFIX(PREFIX, category)                                                             \
++   do                                                                                              \
++   {                                                                                               \
++      int64_t before = live_bytes_of(category);                                                    \
++      void *raw = PREFIX##_MALLOC(40U);                                                            \
++      unsigned char *zero = (unsigned char *)PREFIX##_CALLOC(4U, 8U);                              \
++      char *copy = PREFIX##_STRDUP("abc");                                                         \
++      CHECK(NULL != raw);                                                                          \
++      CHECK(NULL != zero);                                                                         \
++      CHECK((NULL != copy) && (0 == strcmp(copy, "abc")));                                         \
++      CHECK(category == mds_alloc_category(raw));                                                  \
++      CHECK(category == mds_alloc_category(zero));                                                 \
++      CHECK(category == mds_alloc_category(copy));                                                 \
++      CHECK((NULL != zero) && (0U == zero[0]) && (0U == zero[31]));                                \
++      CHECK(live_bytes_of(category) == before + 40 + 32 + 4);                                      \
++      PREFIX##_FREE(raw);                                                                          \
++      PREFIX##_FREE_NULL(zero);                                                                    \
++      PREFIX##_FREE_NULL(copy);                                                                    \
++      CHECK(NULL == zero);                                                                         \
++      CHECK(NULL == copy);                                                                         \
++      CHECK(live_bytes_of(category) == before);                                                    \
++   } while(0)
++
++static void test_every_prefix(void)
++{
++   CHECK_PREFIX(MDS_XML_DOC, MDS_CAT_XML_DOCUMENT);
++   CHECK_PREFIX(MDS_XML_TAG, MDS_CAT_XML_TAG);
++   CHECK_PREFIX(MDS_XML_ELEMENT, MDS_CAT_XML_ELEMENT);
++   CHECK_PREFIX(MDS_XML_ATTR, MDS_CAT_XML_ATTRIBUTE);
++   CHECK_PREFIX(MDS_STRUCT, MDS_CAT_STRUCTURE);
++   CHECK_PREFIX(MDS_STRUCT_MEMBER, MDS_CAT_STRUCT_MEMBER);
++   CHECK_PREFIX(MDS_TABLE, MDS_CAT_TABLE);
++   CHECK_PREFIX(MDS_STRING, MDS_CAT_STRING);
++   CHECK_PREFIX(MDS_STRDUP, MDS_CAT_STRDUP);
++   CHECK_PREFIX(MDS_CACHE, MDS_CAT_CACHE);
++   CHECK_PREFIX(MDS_NETWORK, MDS_CAT_NETWORK);
++   CHECK_PREFIX(MDS_TEMP_PARSE, MDS_CAT_TEMP_PARSE);
++   CHECK_PREFIX(MDS_OTHER, MDS_CAT_OTHER);
++}
++
++static void test_string_helpers(void)
++{
++   char *tag = MDS_XML_TAG_STRNDUP("programmeXYZ", 9U);
++   char *bytes = (char *)MDS_TEMP_PARSE_MEMDUP("a\0b", 3U);
++   char *plain = MDS_STRDUP("strdup");
++   char *plain_n = MDS_STRNDUP("strndup", 3U);
++
++   CHECK((NULL != tag) && (0 == strcmp(tag, "programme")));
++   CHECK((NULL != bytes) && ('a' == bytes[0]) && ('\0' == bytes[1]) && ('b' == bytes[2]));
++   CHECK(MDS_CAT_TEMP_PARSE == mds_alloc_category(bytes));
++   CHECK((NULL != plain) && (MDS_CAT_STRDUP == mds_alloc_category(plain)));
++   CHECK((NULL != plain_n) && (0 == strcmp(plain_n, "str")));
++   CHECK(MDS_CAT_STRDUP == mds_alloc_category(plain_n));
++   CHECK(NULL == MDS_XML_ATTR_STRDUP(NULL)); /* NULL_STRING error, no block */
++
++   MDS_XML_TAG_FREE_NULL(tag);
++   MDS_TEMP_PARSE_FREE_NULL(bytes);
++   MDS_STRDUP_FREE(plain);
++   MDS_STRDUP_FREE_NULL(plain_n);
++}
++
++static void test_structure_with_members(void)
++{
++   int64_t member_before = live_bytes_of(MDS_CAT_STRUCT_MEMBER);
++   test_programme *programme = MDS_STRUCT_NEW(test_programme);
++
++   CHECK(NULL != programme);
++   if(NULL == programme)
++   {
++      return;
++   }
++   CHECK((NULL == programme->title) && (0 == programme->duration));
++   CHECK(MDS_CAT_STRUCTURE == mds_alloc_category(programme));
++
++   CHECK(MDS_MEMORY_SUCCESS == MDS_STRUCT_MEMBER_STR_ASSIGN(&programme->title, "News"));
++   CHECK(MDS_CAT_STRUCT_MEMBER == mds_alloc_category(programme->title));
++   /* Self assignment (src points into the old value) must be safe. */
++   CHECK(MDS_MEMORY_SUCCESS ==
++         MDS_STRUCT_MEMBER_STR_ASSIGN(&programme->title, programme->title + 1));
++   CHECK(0 == strcmp(programme->title, "ews"));
++   CHECK(MDS_MEMORY_SUCCESS == MDS_STRUCT_MEMBER_STR_ASSIGN(&programme->description, "Evening"));
++   CHECK(live_bytes_of(MDS_CAT_STRUCT_MEMBER) == member_before + 4 + 8);
++
++   /* src NULL frees the member. */
++   CHECK(MDS_MEMORY_SUCCESS == MDS_STRUCT_MEMBER_STR_ASSIGN(&programme->description, NULL));
++   CHECK(NULL == programme->description);
++
++   MDS_STRUCT_MEMBER_FREE_NULL(programme->title);
++   MDS_STRUCT_DELETE(programme);
++   CHECK(NULL == programme);
++   CHECK(live_bytes_of(MDS_CAT_STRUCT_MEMBER) == member_before);
++}
++
++static void test_tables_and_buffers(void)
++{
++   test_programme *table = MDS_TABLE_NEW(test_programme, 4U);
++   test_programme *grown;
++   char *buffer = NULL;
++   size_t capacity = 0U;
++   void *kept;
++
++   CHECK((NULL != table) && (MDS_CAT_TABLE == mds_alloc_category(table)));
++   if(NULL != table)
++   {
++      table[3].duration = 30;
++   }
++   grown = MDS_TABLE_RESIZE(table, test_programme, 8U);
++   CHECK(NULL != grown);
++   if(NULL != grown)
++   {
++      table = grown;
++      CHECK(30 == table[3].duration);
++      CHECK(MDS_CAT_TABLE == mds_alloc_category(table));
++   }
++   /* n * size overflow: NULL, old table still valid. */
++   CHECK(NULL == MDS_TABLE_RESIZE(table, test_programme, SIZE_MAX / 2U));
++   CHECK((NULL != table) && (30 == table[3].duration));
++   MDS_TABLE_DELETE(table);
++   CHECK(NULL == table);
++
++   CHECK(MDS_MEMORY_SUCCESS == MDS_NETWORK_GROW_BUFFER(&buffer, &capacity, 100U));
++   CHECK((NULL != buffer) && (100U <= capacity));
++   CHECK(MDS_CAT_NETWORK == mds_alloc_category(buffer));
++   memset(buffer, 'x', 100U);
++
++   /* Deliberate hand-over: the downloaded buffer becomes the XML document. */
++   kept = buffer;
++   CHECK(MDS_MEMORY_SUCCESS == MDS_XML_DOC_REALLOC_SAFE(&kept, 100U));
++   buffer = (char *)kept;
++   CHECK(MDS_CAT_XML_DOCUMENT == mds_alloc_category(buffer));
++   CHECK('x' == buffer[99]);
++   MDS_XML_DOC_FREE_NULL(buffer);
++   CHECK(0 == live_bytes_of(MDS_CAT_NETWORK));
++}
++
++static void test_category_checked_free(void)
++{
++   uint64_t before = errors_of(MDS_MEMORY_WARN_CATEGORY_MISMATCH);
++   char *attribute = MDS_XML_ATTR_STRDUP("value");
++   int64_t attribute_live = live_bytes_of(MDS_CAT_XML_ATTRIBUTE);
++   uint64_t expected_reports = MDS_MEM_CHECK_FREE_CATEGORY ? 1U : 0U;
++
++   CHECK(NULL != attribute);
++   /* Wrong free macro: reported (checked builds) and the block is still released. */
++   MDS_STRUCT_MEMBER_FREE(attribute);
++   CHECK(errors_of(MDS_MEMORY_WARN_CATEGORY_MISMATCH) == before + expected_reports);
++   CHECK(live_bytes_of(MDS_CAT_XML_ATTRIBUTE) == attribute_live - 6);
++
++   /* Right free macro: never reported. */
++   attribute = MDS_XML_ATTR_STRDUP("value");
++   MDS_XML_ATTR_FREE_NULL(attribute);
++   CHECK(errors_of(MDS_MEMORY_WARN_CATEGORY_MISMATCH) == before + expected_reports);
++
++   /* NULL is accepted by every free macro. */
++   MDS_CACHE_FREE(NULL);
++   CHECK(-1 == mds_alloc_category(NULL));
++}
++
++int main(void)
++{
++   int status;
++
++   if(MDS_MEMORY_SUCCESS != mds_memory_init())
++   {
++      fprintf(stderr, "mds_memory_init failed\n");
++      return 1;
++   }
++   test_every_prefix();
++   test_string_helpers();
++   test_structure_with_members();
++   test_tables_and_buffers();
++   test_category_checked_free();
++
++   status = mds_memory_shutdown();
++   CHECK(MDS_MEMORY_SUCCESS == status); /* nothing outstanding */
++
++   printf("test_category_macros (%s, MDS_MEM_CHECK_FREE_CATEGORY=%d): %d checks, %d failures\n",
++          MDS_MEM_PROFILE_NAME, MDS_MEM_CHECK_FREE_CATEGORY, g_checks, g_failures);
++   return (0 == g_failures) ? 0 : 1;
++}
